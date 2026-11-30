@@ -487,7 +487,7 @@ def render_dava_modulu(conn, cursor, theme_vars):
                 i_taah_info = ""
                 if is_ceza_modu:
                     st.markdown("---")
-                    st.markdown("###### 🔍 Suç & Şikayet Detayları (İİK m.347 Süre Denetimi)")
+                    st.markdown("###### 🔍 Suç & Şikayet Detayları (İİK m.347 - 3 Aylık Hak Düşürücü Süre)")
                     if "Çek" in i_tur:
                         c_col1, c_col2 = st.columns(2)
                         with c_col1:
@@ -495,19 +495,30 @@ def render_dava_modulu(conn, cursor, theme_vars):
                             c_seri = st.text_input("Çek Seri No", placeholder="Örn: 9845123")
                         with c_col2:
                             c_serh_tarih = st.date_input("Karşılıksız Kaşe Tarihi", value=date.today())
-                            gun_kaldi = 90 - (date.today() - c_serh_tarih).days
-                            if gun_kaldi < 0:
-                                st.error(f"⚠️ İİK m.347 Uyarısı: 3 aylık hak düşürücü süre aşılmış görünüyor ({abs(gun_kaldi)} gün gecikme)!")
+                            sure_bilgi = dava_engine.calculate_legal_month_deadline(c_serh_tarih, months=3)
+                            son_tarih_str = sure_bilgi["actual_end"].strftime("%d.%m.%Y")
+                            tatil_notu = " (Hafta sonuna rastladığından ilk iş gününe uzadı)" if sure_bilgi["tatil_uzamasi"] else ""
+
+                            if sure_bilgi["suresi_doldu"]:
+                                st.error(f"🚨 **İİK m.347 Süre Aşımı:** 3 aylık hak düşürücü şikayet süresi **{son_tarih_str}** tarihinde dolmuştur! ({abs(sure_bilgi['kalan_gun'])} gün önce doldu)")
                             else:
-                                st.caption(f"⏱️ **İİK m.347 3 Aylık Şikayet Süresi:** Kalan süre yaklaşık **{gun_kaldi} gün**.")
-                        i_cek_info = f"Banka: {c_banka} | Çek Seri: {c_seri} | Karşılıksız Kaşe: {c_serh_tarih}"
+                                st.success(f"⏱️ **İİK m.347 3 Aylık Şikayet Süresi:** Son Gün: **{son_tarih_str}**{tatil_notu} — Kalan: **{sure_bilgi['kalan_gun']} gün**.")
+                        i_cek_info = f"Banka: {c_banka} | Çek Seri: {c_seri} | Karşılıksız Kaşe: {c_serh_tarih} | Son Şikayet Günü: {son_tarih_str}"
                     elif "Taahhüdü İhlal" in i_tur:
                         t_col1, t_col2 = st.columns(2)
                         with t_col1:
                             t_tarih = st.date_input("Taahhüt Alınma Tarihi", value=date.today())
                         with t_col2:
                             t_ihlal_vade = st.date_input("İhlal Edilen Taksit Vadesi", value=date.today())
-                        i_taah_info = f"Taahhüt Tarihi: {t_tarih} | İhlal Vadesi: {t_ihlal_vade} (3 Aya Kadar Tazyik Hapsi Talepli)"
+                            sure_bilgi = dava_engine.calculate_legal_month_deadline(t_ihlal_vade, months=3)
+                            son_tarih_str = sure_bilgi["actual_end"].strftime("%d.%m.%Y")
+                            tatil_notu = " (Hafta sonuna rastladığından ilk iş gününe uzadı)" if sure_bilgi["tatil_uzamasi"] else ""
+
+                            if sure_bilgi["suresi_doldu"]:
+                                st.error(f"🚨 **İİK m.347 Süre Aşımı:** Taksit ihlalinden itibaren 3 aylık şikayet süresi **{son_tarih_str}** tarihinde dolmuştur! ({abs(sure_bilgi['kalan_gun'])} gün önce doldu)")
+                            else:
+                                st.success(f"⏱️ **İİK m.347 3 Aylık Şikayet Süresi:** Son Şikayet Günü: **{son_tarih_str}**{tatil_notu} — Kalan: **{sure_bilgi['kalan_gun']} gün**.")
+                        i_taah_info = f"Taahhüt: {t_tarih} | İhlal Vadesi: {t_ihlal_vade} | Son Şikayet Günü: {son_tarih_str} (3 Aya Kadar Tazyik Hapsi Talepli)"
                     else:
                         c_diger = st.text_input("Suç Özeti / Şikayet Nedeni", placeholder="Örn: İİK 76 uyarınca mal beyanında bulunmama")
                         i_cek_info = c_diger

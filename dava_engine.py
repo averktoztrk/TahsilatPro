@@ -11,6 +11,7 @@ import os
 import re
 import io
 import zipfile
+import calendar
 import xml.etree.ElementTree as ET
 from datetime import datetime, date, timedelta
 
@@ -129,8 +130,57 @@ def init_dava_tables(cursor, conn):
 
 
 # -------------------------------------------------------------
-# 2. METİN VE SAYI YARDIMCILARI
+# 2. METİN, SAYI VE TÜRK HUKUKU USUL SÜRE YARDIMCILARI
 # -------------------------------------------------------------
+def calculate_legal_month_deadline(start_date, months=3):
+    """
+    Türk Usul Hukuku (HMK m. 92, CMK m. 39, TBK m. 91) uyarınca ay hesabı:
+    - Süre gün hesabı (90 gün) değil, doğrudan ay olarak hesaplanır.
+    - Sürenin başladığı güne son ayda tekabül eden günün mesai saati bitiminde biter.
+    - Eğer o ayda öyle bir gün yoksa (örn: 31 Ağustos -> 30 Kasım, 31 Mayıs -> 31 Ağustos, 31 Ocak -> 28/29 Şubat)
+      o ayın son günü biter.
+    - Sürenin son günü hafta sonu tatiline (Cumartesi / Pazar) rastlarsa takip eden ilk iş gününe (Pazartesi) uzar.
+    Döndürür: (son_gun, kalan_gun, tatil_uzamasi_var_mi, aciklama)
+    """
+    if isinstance(start_date, str):
+        try:
+            start_date = datetime.strptime(start_date[:10], "%Y-%m-%d").date()
+        except Exception:
+            start_date = date.today()
+
+    year = start_date.year
+    month = start_date.month + months
+    while month > 12:
+        year += 1
+        month -= 12
+
+    max_days = calendar.monthrange(year, month)[1]
+    day = min(start_date.day, max_days)
+    nominal_end = date(year, month, day)
+
+    # Hafta sonu denetimi
+    actual_end = nominal_end
+    tatil_uzamasi = False
+    if nominal_end.weekday() == 5: # Cumartesi
+        actual_end = nominal_end + timedelta(days=2)
+        tatil_uzamasi = True
+    elif nominal_end.weekday() == 6: # Pazar
+        actual_end = nominal_end + timedelta(days=1)
+        tatil_uzamasi = True
+
+    bugun = date.today()
+    kalan_gun = (actual_end - bugun).days
+
+    return {
+        "start_date": start_date,
+        "nominal_end": nominal_end,
+        "actual_end": actual_end,
+        "kalan_gun": kalan_gun,
+        "tatil_uzamasi": tatil_uzamasi,
+        "suresi_doldu": kalan_gun < 0
+    }
+
+
 def parse_tr_float(val_str):
     if not val_str:
         return 0.0
