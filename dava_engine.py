@@ -49,6 +49,13 @@ def init_dava_tables(cursor, conn):
         aleyhe_vekalet REAL DEFAULT 0,
         aleyhe_gider REAL DEFAULT 0,
         karar_ozeti TEXT,
+        dava_kategorisi TEXT DEFAULT 'Hukuk',
+        ceza_turu TEXT,
+        sikayet_tarihi TEXT,
+        cek_bilgisi TEXT,
+        taahhut_bilgisi TEXT,
+        ceza_yaptirimi TEXT,
+        tedbir_durumu TEXT,
         olusturma_tarihi TEXT
     )
     """)
@@ -87,6 +94,34 @@ def init_dava_tables(cursor, conn):
         pass
     try:
         cursor.execute("ALTER TABLE davalar ADD COLUMN karar_ozeti TEXT;")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE davalar ADD COLUMN dava_kategorisi TEXT DEFAULT 'Hukuk';")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE davalar ADD COLUMN ceza_turu TEXT;")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE davalar ADD COLUMN sikayet_tarihi TEXT;")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE davalar ADD COLUMN cek_bilgisi TEXT;")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE davalar ADD COLUMN taahhut_bilgisi TEXT;")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE davalar ADD COLUMN ceza_yaptirimi TEXT;")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE davalar ADD COLUMN tedbir_durumu TEXT;")
     except Exception:
         pass
 
@@ -246,6 +281,7 @@ def analyze_tensip_or_tevzi_text(text):
     data = {
         "mahkeme_adi": "",
         "dosya_no": "",
+        "dava_kategorisi": "Hukuk",
         "dava_turu": "İtirazın İptali",
         "dava_tarihi": str(date.today()),
         "alacakli": "",
@@ -257,6 +293,10 @@ def analyze_tensip_or_tevzi_text(text):
         "asama": "Ön İnceleme",
         "bagli_icra_no": "",
         "bagli_icra_daire": "",
+        "ceza_turu": "",
+        "ceza_yaptirimi": "",
+        "cek_bilgisi": "",
+        "taahhut_bilgisi": "",
         "raw_text": text
     }
 
@@ -270,6 +310,9 @@ def analyze_tensip_or_tevzi_text(text):
         clean_m = re.sub(r"^[\s\(\)\[\]\{\}\d\.\,\:\-]+", "", raw_m).strip()
         if clean_m:
             data["mahkeme_adi"] = clean_m
+            if re.search(r"İCRA\s*CEZA", clean_m, re.I) or re.search(r"CEZA\s*MAHKEMES[İI]", clean_m, re.I):
+                data["dava_kategorisi"] = "İcra Ceza"
+                data["asama"] = "Kovuşturma / Duruşma"
 
     # 2. Esas / Kayıt No
     m_esas = re.search(r"(?:ESAS\s*NO|KAYIT\s*NO|DOSYA\s*NO)\s*[:\t ]*(\d{4}\s*/\s*\d+)", text, re.I)
@@ -279,12 +322,15 @@ def analyze_tensip_or_tevzi_text(text):
         kno = m_esas.group(1).replace(" ", "")
         data["dosya_no"] = kno if (kno.endswith("E.") or kno.endswith("ESAS")) else f"{kno} E."
 
-    # 3. Dava Türü
-    m_tur = re.search(r"DAVA\s*(?:TÜRÜ)?\s*[:\t ]*([^\r\n]+)", text, re.I)
+    # 3. Dava Türü / Suç Türü
+    m_tur = re.search(r"(?:DAVA|SUÇ|TALEP|ŞİKAYET)\s*(?:TÜRÜ)?\s*[:\t ]*([^\r\n]+)", text, re.I)
     if m_tur:
         dtur_cand = m_tur.group(1).strip().strip(".-")
-        if dtur_cand.lower() not in ["davatarz", "davatarzi", "davatarzi"]:
+        if dtur_cand.lower() not in ["davatarz", "davatarzi", ""]:
             data["dava_turu"] = dtur_cand
+            if re.search(r"çek|karşılıksız|taahhüd|mal beyan|nafaka|ticareti terk", dtur_cand, re.I):
+                data["dava_kategorisi"] = "İcra Ceza"
+                data["ceza_turu"] = dtur_cand
 
     # 4. Dava Tarihi
     m_dt = re.search(r"(?:DAVA\s*TARİHİ|AÇILIŞ\s*TARİHİ)\s*[:\t ]*(\d{2}[./]\d{2}[./]\d{4})", text, re.I)
@@ -295,20 +341,20 @@ def analyze_tensip_or_tevzi_text(text):
         except Exception:
             data["dava_tarihi"] = raw_d
 
-    # 5. Taraflar (Müvekkil Davacı / Karşı Taraf Davalı)
-    m_davaci = re.search(r"(?:^|\n)\s*DAVACI\s*[:\t ]*([^\r\n]+)", text, re.I)
+    # 5. Taraflar (Müvekkil Davacı/Müşteki / Karşı Taraf Davalı/Sanık)
+    m_davaci = re.search(r"(?:^|\n)\s*(?:DAVACI|MÜŞTEK[İI]|Ş[İI]K[AÂ]YETÇ[İI]|KATILAN)\s*[:\t ]*([^\r\n]+)", text, re.I)
     if m_davaci:
-        cand_a = re.split(r"VEKİLİ|TC|VKN|-", m_davaci.group(1), flags=re.I)[0].strip().strip(".-")
-        if cand_a.lower() not in ["davaciadsoyad", "tarafadisoyadi", "davaci", "adsoyad", ""]:
+        cand_a = re.split(r"VEKİLİ|MÜDAFİ|TC|VKN|-", m_davaci.group(1), flags=re.I)[0].strip().strip(".-")
+        if cand_a.lower() not in ["davaciadsoyad", "tarafadisoyadi", "davaci", "adsoyad", "musteki", "sikayetci", ""]:
             data["alacakli"] = cand_a
 
-    m_davali = re.search(r"(?:^|\n)\s*DAVALI\s*[:\t ]*([^\r\n]+)", text, re.I)
+    m_davali = re.search(r"(?:^|\n)\s*(?:DAVALI|SANIK|Ş[İI]K[AÂ]YET\s*OLUNAN|BORÇLU)\s*[:\t ]*([^\r\n]+)", text, re.I)
     if m_davali:
-        cand_b = re.split(r"VEKİLİ|TC|VKN|-", m_davali.group(1), flags=re.I)[0].strip().strip(".-")
-        if cand_b.lower() not in ["tarafadisoyadi", "davali", "adsoyad", ""]:
+        cand_b = re.split(r"VEKİLİ|MÜDAFİ|TC|VKN|-", m_davali.group(1), flags=re.I)[0].strip().strip(".-")
+        if cand_b.lower() not in ["tarafadisoyadi", "davali", "sanik", "adsoyad", ""]:
             data["borclu"] = cand_b
 
-    m_kvekil = re.search(r"(?:DAVALI\s*VEKİLİ|VEKİLİ)\s*[:\t ]*(Av\.[^\r\n]+)", text, re.I)
+    m_kvekil = re.search(r"(?:DAVALI\s*VEKİLİ|SANIK\s*MÜDAF[İI]|VEKİLİ|MÜDAF[İI])\s*[:\t ]*(Av\.[^\r\n]+)", text, re.I)
     if m_kvekil:
         data["karsi_vekil"] = m_kvekil.group(1).strip().strip(".-")
 
@@ -382,6 +428,9 @@ def analyze_tensip_or_tevzi_file(file_name, file_bytes):
                         clean_m = re.sub(r"^[\s\(\)\[\]\{\}\d\.\,\:\-]+", "", raw_m).strip()
                         if clean_m:
                             data["mahkeme_adi"] = clean_m
+                            if re.search(r"İCRA\s*CEZA", clean_m, re.I) or re.search(r"CEZA\s*MAHKEMES[İI]", clean_m, re.I):
+                                data["dava_kategorisi"] = "İcra Ceza"
+                                data["asama"] = "Kovuşturma / Duruşma"
 
                     # Esas No
                     if tag_map.get("kayitNo"):
@@ -389,23 +438,34 @@ def analyze_tensip_or_tevzi_file(file_name, file_bytes):
                         if kno:
                             data["dosya_no"] = kno if (kno.endswith("E.") or kno.endswith("ESAS")) else f"{kno} E."
 
-                    # Dava Türü
+                    # Dava Türü / Suç
                     if tag_map.get("davaTuru"):
-                        data["dava_turu"] = tag_map["davaTuru"][0].strip()
+                        dt_val = tag_map["davaTuru"][0].strip()
+                        data["dava_turu"] = dt_val
+                        if re.search(r"çek|karşılıksız|taahhüd|mal beyan|nafaka|ticareti terk", dt_val, re.I):
+                            data["dava_kategorisi"] = "İcra Ceza"
+                            data["ceza_turu"] = dt_val
 
-                    # Davacı
+                    # Davacı / Müşteki
                     if tag_map.get("davaciAdSoyad"):
                         data["alacakli"] = tag_map["davaciAdSoyad"][0].strip()
+                    if tag_map.get("mustekiAdSoyad"):
+                        data["alacakli"] = tag_map["mustekiAdSoyad"][0].strip()
+                        data["dava_kategorisi"] = "İcra Ceza"
 
-                    # Taraflar (Davacı / Davalı)
+                    # Taraflar (Davacı / Davalı / Müşteki / Sanık)
                     t_roller = tag_map.get("taraf", [])
                     t_adlar = tag_map.get("tarafAdiSoyadi", [])
                     for r, a in zip(t_roller, t_adlar):
                         r_low = r.lower()
-                        if "davacı" in r_low or "davaci" in r_low:
+                        if any(x in r_low for x in ["davacı", "davaci", "müşteki", "musteki", "şikayetçi", "sikayetci", "katılan"]):
                             data["alacakli"] = a.strip()
-                        elif "davalı" in r_low or "davali" in r_low:
+                            if "müşteki" in r_low or "şikayetçi" in r_low or "katılan" in r_low:
+                                data["dava_kategorisi"] = "İcra Ceza"
+                        elif any(x in r_low for x in ["davalı", "davali", "sanık", "sanik", "şikayet olunan", "sikayet olunan"]):
                             data["borclu"] = a.strip()
+                            if "sanık" in r_low or "sanik" in r_low:
+                                data["dava_kategorisi"] = "İcra Ceza"
 
                     # Dava Değeri (Müddeabih)
                     if tag_map.get("davaEsasDegeri"):
@@ -445,13 +505,15 @@ def analyze_karar_text(text):
         "dosya_no": "",
         "karar_no": "",
         "karar_tarihi": str(date.today()),
-        "sonuc_turu": "Kabul", # Kabul, Kısmen Kabul, Ret
+        "sonuc_turu": "Kabul", # Kabul, Kısmen Kabul, Ret, Mahkumiyet, Beraat, Düşme
         "lehe_alacak": 0.0,
         "lehe_tazminat": 0.0,
         "lehe_vekalet": 0.0,
         "lehe_gider": 0.0,
         "aleyhe_vekalet": 0.0,
         "aleyhe_gider": 0.0,
+        "ceza_yaptirimi": "",
+        "tedbir_durumu": "",
         "hukum_metni": "",
         "kalemler_listesi": []
     }
@@ -488,13 +550,31 @@ def analyze_karar_text(text):
     hukum_str = m_hukum.group(1).strip() if m_hukum else text
     data["hukum_metni"] = hukum_str
 
-    # 3. Sonuç Türü (Kabul, Kısmen Kabul, Ret)
-    if re.search(r"kısmen\s+kabul", hukum_str, re.I):
+    # 3. Sonuç Türü (Kabul, Kısmen Kabul, Ret, Mahkumiyet, Beraat, Düşme)
+    if re.search(r"tazyik\s+hapsi|hapsen\s+tazyik|adli\s+para\s+cezası|cezalandırılmasına|mahkumiyetine", hukum_str, re.I):
+        data["sonuc_turu"] = "Mahkûmiyet / Tazyik Hapsi"
+    elif re.search(r"beraatine", hukum_str, re.I):
+        data["sonuc_turu"] = "Beraat"
+    elif re.search(r"düşmesine|düşürülmesine", hukum_str, re.I):
+        data["sonuc_turu"] = "Düşme / Feragat"
+    elif re.search(r"kısmen\s+kabul", hukum_str, re.I):
         data["sonuc_turu"] = "Kısmen Kabul"
-    elif re.search(r"davanın\s+kabulüne", hukum_str, re.I):
+    elif re.search(r"davanın\s+kabulüne|şikayetin\s+kabulüne", hukum_str, re.I):
         data["sonuc_turu"] = "Kabul"
-    elif re.search(r"davanın\s+reddine", hukum_str, re.I):
+    elif re.search(r"davanın\s+reddine|şikayetin\s+reddine", hukum_str, re.I):
         data["sonuc_turu"] = "Ret"
+
+    # 3.b İcra Ceza Yaptırımları ve Tedbirleri (5941 s.K. m.5 & İİK m.340)
+    m_tazyik = re.search(r"(\d+\s*(?:aya|güne)\s*kadar\s*tazyik\s*hapsi|hapsen\s*tazyikine)", hukum_str, re.I)
+    if m_tazyik:
+        data["ceza_yaptirimi"] = m_tazyik.group(1).strip()
+    m_para_ceza = re.search(r"([0-9.,]+)\s*TL\s*adli\s*para\s*cezası", hukum_str, re.I)
+    if m_para_ceza:
+        cez_str = f"{m_para_ceza.group(1)} TL Adli Para Cezası"
+        data["ceza_yaptirimi"] = f"{data['ceza_yaptirimi']} + {cez_str}".strip(" +") if data["ceza_yaptirimi"] else cez_str
+
+    if re.search(r"çek\s*düzenleme\s*ve\s*çek\s*hesabı\s*açma\s*yasağı", hukum_str, re.I):
+        data["tedbir_durumu"] = "Çek Düzenleme ve Hesap Açma Yasağı Konuldu"
 
     # 4. Asıl Alacak / İptal Tutarı
     m_asl = re.search(r"([0-9.,]+)\s*TL\s*(?:asıl\s*alacak|alacak|asıl\s*borç)", hukum_str, re.I)

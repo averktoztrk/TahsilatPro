@@ -87,21 +87,23 @@ def render_dava_modulu(conn, cursor, theme_vars):
             fc1, fc2, fc3, fc4 = st.columns(4)
             with fc1:
                 muv_list = ["Tümü"] + sorted(list(set([str(x) for x in df_davalar["alacakli"].dropna().unique() if str(x).strip()])))
-                sec_muv = st.selectbox("Müvekkil Filtresi", muv_list, key="dava_filter_muv")
+                sec_muv = st.selectbox("Müvekkil / Şikayetçi", muv_list, key="dava_filter_muv")
             with fc2:
-                durum_list = ["Tümü", "Derdest", "Karara Çıktı", "İstinafta", "Yargıtay'da", "Kesinleşti", "Feragat / Sulh"]
-                sec_durum = st.selectbox("Durum Filtresi", durum_list, key="dava_filter_durum")
+                kat_list = ["Tümü", "🏛️ Hukuk Mahkemeleri", "⚖️ İcra Ceza & Çek Suçları"]
+                sec_kat = st.selectbox("Dava Kategorisi", kat_list, key="dava_filter_kat")
             with fc3:
                 tur_list = ["Tümü"] + sorted(list(set([str(x) for x in df_davalar["dava_turu"].dropna().unique() if str(x).strip()])))
-                sec_tur = st.selectbox("Dava Türü", tur_list, key="dava_filter_tur")
+                sec_tur = st.selectbox("Dava / Suç Türü", tur_list, key="dava_filter_tur")
             with fc4:
-                arama_kelimesi = st.text_input("🔍 Hızlı Ara (Esas, Mahkeme, Borçlu)", placeholder="Örn: 2024/782 veya Asliye", key="dava_quick_search")
+                arama_kelimesi = st.text_input("🔍 Hızlı Ara (Esas, Mahkeme, Sanık/Borçlu)", placeholder="Örn: 2024/782, Ceza, Çek", key="dava_quick_search")
 
             filtrelenmis_df = df_davalar.copy()
             if sec_muv != "Tümü":
                 filtrelenmis_df = filtrelenmis_df[filtrelenmis_df["alacakli"] == sec_muv]
-            if sec_durum != "Tümü":
-                filtrelenmis_df = filtrelenmis_df[filtrelenmis_df["durum"] == sec_durum]
+            if sec_kat == "🏛️ Hukuk Mahkemeleri":
+                filtrelenmis_df = filtrelenmis_df[filtrelenmis_df.get("dava_kategorisi", "Hukuk").fillna("Hukuk") != "İcra Ceza"]
+            elif sec_kat == "⚖️ İcra Ceza & Çek Suçları":
+                filtrelenmis_df = filtrelenmis_df[filtrelenmis_df.get("dava_kategorisi", "Hukuk") == "İcra Ceza"]
             if sec_tur != "Tümü":
                 filtrelenmis_df = filtrelenmis_df[filtrelenmis_df["dava_turu"] == sec_tur]
             if arama_kelimesi.strip():
@@ -125,14 +127,18 @@ def render_dava_modulu(conn, cursor, theme_vars):
                 aktif_dava_id = dava_dict[secili_dava_label]
 
             # Tablo Gösterimi
+            kat_kolon = filtrelenmis_df.get("dava_kategorisi", pd.Series(["Hukuk"] * len(filtrelenmis_df))).fillna("Hukuk")
+            kat_rozet = kat_kolon.apply(lambda k: "⚖️ İcra Ceza" if k == "İcra Ceza" else "🏛️ Hukuk")
+
             gosterim_tablosu = pd.DataFrame({
                 "ID": filtrelenmis_df["id"],
+                "Kategori": kat_rozet,
                 "Mahkeme": filtrelenmis_df["mahkeme_adi"],
                 "Esas No": filtrelenmis_df["dosya_no"],
-                "Dava Türü": filtrelenmis_df["dava_turu"],
-                "Müvekkil": filtrelenmis_df["alacakli"],
-                "Karşı Taraf": filtrelenmis_df["borclu"],
-                "Dava Değeri": filtrelenmis_df["dava_degeri"].apply(format_money),
+                "Dava / Suç Türü": filtrelenmis_df["dava_turu"],
+                "Müşteki / Davacı": filtrelenmis_df["alacakli"],
+                "Sanık / Davalı": filtrelenmis_df["borclu"],
+                "Müddeabih / Çek Bedeli": filtrelenmis_df["dava_degeri"].apply(format_money),
                 "Durum": filtrelenmis_df["durum"],
                 "Aşama": filtrelenmis_df["asama"],
                 "Sonraki Duruşma": filtrelenmis_df["sonraki_durusma_tarihi"].fillna("-")
@@ -147,8 +153,31 @@ def render_dava_modulu(conn, cursor, theme_vars):
                 
                 det_col1, det_col2 = st.columns([1.6, 1.0])
                 with det_col1:
-                    st.markdown(f"#### 🏛️ {row_sel['mahkeme_adi']} - `{row_sel['dosya_no']}`")
-                    st.caption(f"**Dava Türü:** {row_sel['dava_turu']} | **Açılış Tarihi:** `{row_sel['dava_tarihi']}` | **Aşama:** `{row_sel['asama']}` | **Durum:** `{row_sel['durum']}`")
+                    is_ceza = (row_sel.get("dava_kategorisi") == "İcra Ceza")
+                    icon_kat = "⚖️" if is_ceza else "🏛️"
+                    st.markdown(f"#### {icon_kat} {row_sel['mahkeme_adi']} - `{row_sel['dosya_no']}`")
+                    
+                    taraf_etiket = f"**Müşteki:** `{row_sel['alacakli']}` | **Sanık:** `{row_sel['borclu']}`" if is_ceza else f"**Müvekkil:** `{row_sel['alacakli']}` | **Karşı Taraf:** `{row_sel['borclu']}`"
+                    st.caption(f"**Dava / Suç Türü:** {row_sel['dava_turu']} | {taraf_etiket} | **Açılış/Şikayet Tarihi:** `{row_sel['dava_tarihi']}` | **Aşama:** `{row_sel['asama']}` | **Durum:** `{row_sel['durum']}`")
+
+                    # İcra Ceza / Çek Suçu Özel Bilgi Kartı
+                    if is_ceza:
+                        cek_info = row_sel.get("cek_bilgisi")
+                        taah_info = row_sel.get("taahhut_bilgisi")
+                        ceza_yap = row_sel.get("ceza_yaptirimi")
+                        tedbir = row_sel.get("tedbir_durumu")
+                        
+                        st.markdown(f"""
+                            <div style="background: rgba(239, 68, 68, 0.08); border: 1.2px solid #EF4444; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px;">
+                                <div style="font-size: 11px; font-weight: 800; color: #EF4444; text-transform: uppercase;">⚖️ İCRA CEZA VE YAPTIRIM DURUMU</div>
+                                <div style="font-size: 13px; color: {text_main}; margin-top: 4px;">
+                                    {f"• <b>Çek Bilgisi:</b> {cek_info}<br>" if cek_info and str(cek_info).strip() else ""}
+                                    {f"• <b>Taahhüt Bilgisi:</b> {taah_info}<br>" if taah_info and str(taah_info).strip() else ""}
+                                    {f"• <b>Ceza / Yaptırım:</b> <span style='color:#EF4444; font-weight:bold;'>{ceza_yap}</span><br>" if ceza_yap and str(ceza_yap).strip() else "• <b>Yaptırım:</b> Henüz karar verilmedi / Kovuşturma devam ediyor.<br>"}
+                                    {f"• <b>Tedbir / Yasak:</b> <span style='color:#F59E0B; font-weight:bold;'>{tedbir}</span>" if tedbir and str(tedbir).strip() else ""}
+                                </div>
+                            </div>
+                        """, unsafe_allow_html=True)
 
                     # Bağlı İcra Dosyası Bilgisi
                     bagli_icra_id = row_sel.get("bagli_icra_id")
@@ -379,57 +408,122 @@ def render_dava_modulu(conn, cursor, theme_vars):
         if auto_icra_idx > 0:
             st.info(f"🔗 **Tevzi Formundaki İcra Dosyası Tespit Edildi:** Otomatik eşleştirildi ({list(icra_dict.keys())[auto_icra_idx]}).")
 
+        # Kategori Seçimi (Formun hemen üstünde dinamik etkileşim)
+        parsed_kat = parsed_data.get("dava_kategorisi", "Hukuk")
+        kat_opts = ["🏛️ Hukuk Mahkemeleri Davası", "⚖️ İcra Ceza / Çek Suçları Mahkemesi"]
+        def_kat_idx = 1 if parsed_kat == "İcra Ceza" else 0
+        secilen_kat_modu = st.radio("Dava / Şikayet Kategorisi:", kat_opts, index=def_kat_idx, horizontal=True, key="radio_kat_secim")
+        is_ceza_modu = "İcra Ceza" in secilen_kat_modu
+
         with st.form("form_yeni_dava_kaydi"):
             f_c1, f_c2 = st.columns(2)
             with f_c1:
                 def_mahkeme = parsed_data.get("mahkeme_adi", "")
-                i_mahkeme = st.text_input("Mahkeme Adı", value=def_mahkeme, placeholder="Örn: İzmir 3. Asliye Ticaret Mahkemesi")
+                if not def_mahkeme and is_ceza_modu:
+                    def_mahkeme = "İzmir 1. İcra Ceza Mahkemesi"
+                i_mahkeme = st.text_input("Mahkeme Adı", value=def_mahkeme, placeholder="Örn: İzmir 1. İcra Ceza Mahkemesi" if is_ceza_modu else "Örn: İzmir 3. Asliye Ticaret Mahkemesi")
                 
                 def_esas = parsed_data.get("dosya_no", "")
                 i_esas = st.text_input("Esas No", value=def_esas, placeholder="Örn: 2024/782 E.")
 
-                dava_turleri = [
-                    "İtirazın İptali (İİK m. 67)",
-                    "İtirazın Kaldırılması (İİK m. 68)",
-                    "Menfi Tespit (İİK m. 72)",
-                    "İstirdat Davası (İİK m. 72/son)",
-                    "Tasarrufun İptali (İİK m. 277 vd.)",
-                    "İstihkak Davası",
-                    "İcra Ceza / Taahhüdü İhlal",
-                    "Alacak / Tazminat Davası",
-                    "İşçilik Alacakları Davası",
-                    "Diğer Hukuk Davası"
-                ]
-                cur_dtur = parsed_data.get("dava_turu", "İtirazın İptali (İİK m. 67)")
+                if is_ceza_modu:
+                    dava_turleri = [
+                        "Karşılıksız Çek Keşide Etme (5941 s.K. m. 5)",
+                        "Ödeme Şartını / Taahhüdü İhlal (İİK m. 340)",
+                        "Mal Beyanında Bulunmama (İİK m. 76)",
+                        "Gerçeğe Aykırı Mal Beyanı (İİK m. 338)",
+                        "Alacaklıyı Zarara Uğratmak / Mal Kaçırma (İİK m. 331)",
+                        "Nafaka Borcunu Ödememe (İİK m. 344)",
+                        "Ticari İşletmede İflas İstememe (İİK m. 345/a)",
+                        "Ticareti Terk Hükümlerine Muhalefet (İİK m. 44 - 337/a)",
+                        "Yedieminliği Suistimal / Muhafaza Görevini Kötüye Kullanma (TCK m. 289)",
+                        "İcra Ceza / Diğer Suç & Şikayet"
+                    ]
+                else:
+                    dava_turleri = [
+                        "İtirazın İptali (İİK m. 67)",
+                        "İtirazın Kaldırılması (İİK m. 68)",
+                        "Menfi Tespit (İİK m. 72)",
+                        "İstirdat Davası (İİK m. 72/son)",
+                        "Tasarrufun İptali (İİK m. 277 vd.)",
+                        "İstihkak Davası (İİK m. 96-99)",
+                        "İcra Memur Muamelesini Şikayet (İİK m. 16)",
+                        "Kıymet Takdirine İtiraz (İİK m. 128/a)",
+                        "İhalenin Feshi (İİK m. 134)",
+                        "Sıra Cetveline İtiraz (İİK m. 142)",
+                        "Genel Alacak / Tazminat Davası",
+                        "İşçilik Alacakları Davası",
+                        "Diğer Hukuk Davası"
+                    ]
+
+                cur_dtur = parsed_data.get("dava_turu", "")
                 d_idx = 0
                 for idx, dt in enumerate(dava_turleri):
-                    if "itirazın iptali" in cur_dtur.lower() and "itirazın iptali" in dt.lower():
+                    if cur_dtur and (dt.lower() in cur_dtur.lower() or cur_dtur.lower() in dt.lower()):
                         d_idx = idx
                         break
-                    elif dt.split()[0].lower() in cur_dtur.lower():
+                    elif is_ceza_modu and "karşılıksız çek" in dt.lower() and "çek" in cur_dtur.lower():
                         d_idx = idx
                         break
-                i_tur = st.selectbox("Dava Türü", dava_turleri, index=d_idx)
+                    elif is_ceza_modu and "taahhüdü ihlal" in dt.lower() and "taahhüt" in cur_dtur.lower():
+                        d_idx = idx
+                        break
+                i_tur = st.selectbox("Dava / Suç Türü", dava_turleri, index=d_idx)
 
+                lbl_tarih = "Şikayet Tarihi" if is_ceza_modu else "Dava Açılış Tarihi"
                 def_dtarih = parsed_data.get("dava_tarihi", str(date.today()))
                 try:
                     def_dtarih_val = datetime.strptime(def_dtarih[:10], "%Y-%m-%d").date()
                 except Exception:
                     def_dtarih_val = date.today()
-                i_dtarih = st.date_input("Dava Açılış Tarihi", value=def_dtarih_val)
+                i_dtarih = st.date_input(lbl_tarih, value=def_dtarih_val)
 
+                lbl_deger = "Çek Bedeli / Suça Konu Tutar (TL)" if is_ceza_modu else "Dava Değeri / Müddeabih (TL)"
                 def_deger = float(parsed_data.get("dava_degeri", 0.0) or 0.0)
-                i_deger = st.number_input("Dava Değeri / Müddeabih (TL)", value=def_deger, step=1000.0, format="%.2f")
+                i_deger = st.number_input(lbl_deger, value=def_deger, step=1000.0, format="%.2f")
+
+                # İcra Ceza İçin Özel Alanlar
+                i_cek_info = ""
+                i_taah_info = ""
+                if is_ceza_modu:
+                    st.markdown("---")
+                    st.markdown("###### 🔍 Suç & Şikayet Detayları (İİK m.347 Süre Denetimi)")
+                    if "Çek" in i_tur:
+                        c_col1, c_col2 = st.columns(2)
+                        with c_col1:
+                            c_banka = st.text_input("Banka & Şube", placeholder="Örn: Garanti BBVA Konak Şb.")
+                            c_seri = st.text_input("Çek Seri No", placeholder="Örn: 9845123")
+                        with c_col2:
+                            c_serh_tarih = st.date_input("Karşılıksız Kaşe Tarihi", value=date.today())
+                            gun_kaldi = 90 - (date.today() - c_serh_tarih).days
+                            if gun_kaldi < 0:
+                                st.error(f"⚠️ İİK m.347 Uyarısı: 3 aylık hak düşürücü süre aşılmış görünüyor ({abs(gun_kaldi)} gün gecikme)!")
+                            else:
+                                st.caption(f"⏱️ **İİK m.347 3 Aylık Şikayet Süresi:** Kalan süre yaklaşık **{gun_kaldi} gün**.")
+                        i_cek_info = f"Banka: {c_banka} | Çek Seri: {c_seri} | Karşılıksız Kaşe: {c_serh_tarih}"
+                    elif "Taahhüdü İhlal" in i_tur:
+                        t_col1, t_col2 = st.columns(2)
+                        with t_col1:
+                            t_tarih = st.date_input("Taahhüt Alınma Tarihi", value=date.today())
+                        with t_col2:
+                            t_ihlal_vade = st.date_input("İhlal Edilen Taksit Vadesi", value=date.today())
+                        i_taah_info = f"Taahhüt Tarihi: {t_tarih} | İhlal Vadesi: {t_ihlal_vade} (3 Aya Kadar Tazyik Hapsi Talepli)"
+                    else:
+                        c_diger = st.text_input("Suç Özeti / Şikayet Nedeni", placeholder="Örn: İİK 76 uyarınca mal beyanında bulunmama")
+                        i_cek_info = c_diger
 
             with f_c2:
+                lbl_alacakli = "Müşteki (Alacaklı / Şikayetçi)" if is_ceza_modu else "Müvekkil (Davacı / Davalı)"
                 def_alacakli = parsed_data.get("alacakli", "")
-                i_alacakli = st.text_input("Müvekkil (Davacı / Davalı)", value=def_alacakli, placeholder="Örn: Kulalılar İnşaat A.Ş.")
+                i_alacakli = st.text_input(lbl_alacakli, value=def_alacakli, placeholder="Örn: Kulalılar İnşaat A.Ş.")
 
+                lbl_borclu = "Sanık (Borçlu / Keşideci)" if is_ceza_modu else "Karşı Taraf (Davalı / Davacı)"
                 def_borclu = parsed_data.get("borclu", "")
-                i_borclu = st.text_input("Karşı Taraf (Davalı / Davacı)", value=def_borclu, placeholder="Örn: Demirtaş Metal Ltd. Şti.")
+                i_borclu = st.text_input(lbl_borclu, value=def_borclu, placeholder="Örn: Demirtaş Metal Ltd. Şti.")
 
+                lbl_vekil = "Sanık Müdafii" if is_ceza_modu else "Karşı Taraf Vekili"
                 def_kvekil = parsed_data.get("karsi_vekil", "")
-                i_kvekil = st.text_input("Karşı Taraf Vekili", value=def_kvekil, placeholder="Örn: Av. Ahmet Yılmaz")
+                i_kvekil = st.text_input(lbl_vekil, value=def_kvekil, placeholder="Örn: Av. Ahmet Yılmaz")
 
                 i_bagli_icra = st.selectbox("🔗 Bağlı İcra Dosyası Seç (Varsa)", list(icra_dict.keys()), index=auto_icra_idx)
 
@@ -448,22 +542,25 @@ def render_dava_modulu(conn, cursor, theme_vars):
                     i_durtarih = None
                     i_dursaati = "09:30"
 
-            if st.form_submit_button("💾 Dava Dosyasını Kaydet", type="primary"):
+            if st.form_submit_button("💾 Dava / Şikayet Dosyasını Kaydet", type="primary"):
                 if not i_mahkeme.strip() or not i_esas.strip():
                     st.error("Mahkeme Adı ve Esas No alanları zorunludur.")
                 else:
                     secili_icra_id = icra_dict[i_bagli_icra]
+                    kayit_kat = "İcra Ceza" if is_ceza_modu else "Hukuk"
+                    kayit_asama = "Kovuşturma / Duruşma" if is_ceza_modu else "Ön İnceleme"
                     cursor.execute("""
                         INSERT INTO davalar (
-                            mahkeme_adi, dosya_no, dava_turu, dava_tarihi, alacakli, borclu, karsi_vekil,
-                            dava_degeri, durum, asama, sonraki_durusma_tarihi, durusma_saati, bagli_icra_id, olusturma_tarihi
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Derdest', 'Ön İnceleme', ?, ?, ?, ?)
+                            mahkeme_adi, dosya_no, dava_kategorisi, dava_turu, dava_tarihi, alacakli, borclu, karsi_vekil,
+                            dava_degeri, durum, asama, sonraki_durusma_tarihi, durusma_saati, bagli_icra_id, cek_bilgisi, taahhut_bilgisi, olusturma_tarihi
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Derdest', ?, ?, ?, ?, ?, ?, ?)
                     """, (
-                        i_mahkeme.strip(), i_esas.strip(), i_tur, str(i_dtarih), i_alacakli.strip(), i_borclu.strip(),
-                        i_kvekil.strip(), i_deger, str(i_durtarih) if i_durtarih else None, i_dursaati, secili_icra_id, str(date.today())
+                        i_mahkeme.strip(), i_esas.strip(), kayit_kat, i_tur, str(i_dtarih), i_alacakli.strip(), i_borclu.strip(),
+                        i_kvekil.strip(), i_deger, kayit_asama, str(i_durtarih) if i_durtarih else None, i_dursaati, secili_icra_id,
+                        i_cek_info.strip(), i_taah_info.strip(), str(date.today())
                     ))
                     conn.commit()
-                    st.success("🎉 Dava dosyası başarıyla kaydedildi!")
+                    st.success("🎉 Dava / Şikayet dosyası başarıyla kaydedildi!")
                     st.rerun()
 
     # -------------------------------------------------------------
@@ -492,6 +589,19 @@ def render_dava_modulu(conn, cursor, theme_vars):
                 else:
                     k_analiz = dava_engine.analyze_karar_text(k_raw_text)
                     st.success(f"⚖️ **Hüküm Fıkrası Tespit Edildi!** Sonuç: **{k_analiz['sonuc_turu']}**")
+
+                    # İcra Ceza / Çek Yaptırımı Varsa Özel Kart
+                    if k_analiz.get("ceza_yaptirimi") or k_analiz.get("tedbir_durumu"):
+                        st.write("")
+                        st.markdown(f"""
+                            <div style="background: rgba(245, 158, 11, 0.12); border: 1.5px solid #F59E0B; border-radius: 8px; padding: 12px 16px;">
+                                <strong style="color: #F59E0B; font-size: 14px;">⚖️ İCRA CEZA HÜKMÜ / YAPTIRIM:</strong><br>
+                                <span style="font-size: 13px; color: {text_main};">
+                                    {f"• <b>Ceza Yaptırımı:</b> {k_analiz['ceza_yaptirimi']}<br>" if k_analiz.get('ceza_yaptirimi') else ""}
+                                    {f"• <b>Tedbir / Yasak:</b> {k_analiz['tedbir_durumu']}<br>" if k_analiz.get('tedbir_durumu') else ""}
+                                </span>
+                            </div>
+                        """, unsafe_allow_html=True)
 
                     # Çift Kutulu Bilanço
                     st.write("")
@@ -598,12 +708,14 @@ def render_dava_modulu(conn, cursor, theme_vars):
                             UPDATE davalar
                             SET durum = 'Karara Çıktı', karar_no = ?, karar_ozeti = ?,
                                 lehe_alacak = ?, lehe_tazminat = ?, lehe_vekalet = ?, lehe_gider = ?,
-                                aleyhe_vekalet = ?, aleyhe_gider = ?, bagli_icra_id = ?
+                                aleyhe_vekalet = ?, aleyhe_gider = ?, bagli_icra_id = ?,
+                                ceza_yaptirimi = ?, tedbir_durumu = ?
                             WHERE id = ?
                         """, (
                             k_data["karar_no"], k_analiz.get("hukum_metni", "")[:1000],
                             k_analiz["lehe_alacak"], k_analiz["lehe_tazminat"], k_analiz["lehe_vekalet"], k_analiz["lehe_gider"],
-                            k_analiz["aleyhe_vekalet"], k_analiz["aleyhe_gider"], target_icra_id, k_dava_id
+                            k_analiz["aleyhe_vekalet"], k_analiz["aleyhe_gider"], target_icra_id,
+                            k_analiz.get("ceza_yaptirimi", ""), k_analiz.get("tedbir_durumu", ""), k_dava_id
                         ))
                         conn.commit()
 
